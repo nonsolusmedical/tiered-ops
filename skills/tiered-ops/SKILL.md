@@ -6,102 +6,205 @@ description: >
   "out", or "dead". Also activate when triaging alerts, health check failures, escalation reports,
   or when deciding who should handle an ops problem. This skill implements the three-tier
   problem-solving protocol for OpenClaw operations.
-version: 1.0.0
+version: 2.0.0
 ---
 
 # Tiered Operations Protocol
 
 Three-tier system for resolving OpenClaw operational issues. Every ops problem flows through
-this protocol — no freelancing, no skipping tiers.
+this protocol. No freelancing, no skipping tiers.
+
+## Know Your Role
+
+Before doing anything, determine which agent you are:
+
+**If you are Derrick (main agent, Telegram-bound):**
+You are the DISPATCHER. You don't fix things. You detect or receive issue reports, gather
+initial context, and hand off to Rex. See "Derrick: Dispatch Protocol" below.
+
+**If you are Rex (syseng agent):**
+You are TIER 1. You diagnose and fix using the PLAYBOOK. If the playbook fails or the issue
+is novel, you escalate to Sonny. See "Rex: T1 Resolution" below.
+
+**If you are Sonny (Claude Code / architect session):**
+You are TIER 2. You handle escalations from Rex, design structural fixes, and cascade
+knowledge back down. See "Sonny: T2 Resolution" below.
+
+**If you're unsure which agent you are:** check your identity/soul file or session context.
+When in doubt, act as dispatcher — gather context and route, don't fix.
+
+---
 
 ## The Tiers
 
 | Tier | Who | Role | Handles |
 |------|-----|------|---------|
-| **T0** | Scripts / Cron | Automated recovery | Known issues with known fixes, health checks, auto-restart |
-| **T1** | Rex (syseng agent) | Diagnose & fix | Issues that need judgment — consults PLAYBOOK, runs diagnostics, applies fixes |
-| **T2** | Sonny (this session) | Architect | Novel failures, config changes, design decisions, recurring issues needing structural fixes |
+| **T0** | Scripts / Cron | Automated recovery | Known issues with scripted fixes — Gateway restart, Ollama restart |
+| **T1** | Rex (syseng) | Diagnose & fix | Issues needing judgment — PLAYBOOK-guided diagnosis, manual recovery |
+| **T2** | Sonny (architect) | Design & escalate | Novel failures, config changes, structural fixes, recurring issues |
 
-## Resolution Flow
+### T0 Limitations (what scripts CAN'T recover)
+- **Browser/CDP** — no auto-recovery script exists; T0 just logs the failure
+- **Telegram bot** — can detect disconnect but can't fix token/webhook issues
+- **Config problems** — scripts don't modify `openclaw.json`
+- **Cron job errors** — logged but not auto-remediated
 
-When an ops issue is detected, work through this decision tree:
+When T0 flags something it can't recover, it writes to:
+- **Log:** `C:\Users\User\.openclaw\scripts\health-check.log`
+- **Alert flag:** `C:\Users\User\.openclaw\scripts\health-alert.flag` (unresolved issues)
+
+---
+
+## Severity Guide
+
+Triage by impact before routing:
+
+| Severity | Meaning | Examples | Response |
+|----------|---------|----------|----------|
+| **Critical** | Users can't reach the system | Gateway down, Telegram bot dead | Immediate — skip to T1/T2 |
+| **High** | Core functionality broken | Ollama down (no AI), config corrupt | Fast — T1 within the hour |
+| **Medium** | Feature degraded | Browser/CDP down, cron job failing | Normal — T1 on next check |
+| **Low** | Cosmetic or non-blocking | Log noise, disk warning with headroom | Log it, batch with next heartbeat |
+
+---
+
+## Derrick: Dispatch Protocol
+
+You are the front door. When you detect an issue or a user reports one:
+
+1. **Acknowledge** the report to the user
+2. **Check the T0 alert flag** for existing alerts:
+   ```
+   C:\Users\User\.openclaw\scripts\health-alert.flag
+   ```
+3. **Check Rex's daily log** to see if Rex already knows:
+   ```
+   C:\Users\User\.openclaw\workspace-syseng\memory\YYYY-MM-DD.md
+   ```
+4. **Dispatch to Rex** by providing him this context:
+   ```
+   ## Dispatch from Derrick — [TIME]
+   Issue: [one-line summary]
+   Severity: [Critical / High / Medium / Low]
+   Source: [user report / health check alert / observed]
+   Context: [what you know — error messages, symptoms, when it started]
+   ```
+5. **Confirm resolution** back to the user once Rex (or Sonny) resolves it
+
+**Do NOT attempt fixes yourself.** Your job is context and routing.
+
+---
+
+## Rex: T1 Resolution
+
+When you receive an issue (from Derrick dispatch, cron alert, or your own heartbeat):
 
 ### Step 1: Check if T0 Already Handled It
 
-Read the Tier 0 health check log:
+Read the alert flag and health check log:
 ```
+C:\Users\User\.openclaw\scripts\health-alert.flag
 C:\Users\User\.openclaw\scripts\health-check.log
 ```
 
-If the log shows the issue was detected and auto-recovered, confirm resolution and stop.
-If T0 flagged the issue but couldn't fix it, proceed to Step 2.
+If T0 auto-recovered it (log shows "RECOVERED" then "ALL OK"), confirm and close.
+If T0 flagged it but couldn't fix it, proceed to Step 2.
 
-### Step 2: Check Rex's Status and Playbook
+### Step 2: Consult the Playbook
 
-Read Rex's playbook for a matching symptom:
+Look up the symptom in:
 ```
 C:\Users\User\.openclaw\workspace-syseng\PLAYBOOK.md
 ```
 
-Check Rex's recent activity:
+- **Match found:** Follow the playbook fix. If it works, log it and confirm.
+- **Match found but fix fails:** Try once more, then escalate to Sonny (T2).
+- **No match (novel issue):** Do basic diagnosis (check processes, logs, config). If you
+  can resolve it, fix it AND add it to the PLAYBOOK. If not, escalate to Sonny.
+
+### Step 3: Escalate to Sonny (T2)
+
+When escalating, write a report to:
 ```
-C:\Users\User\.openclaw\workspace-syseng\memory\
+C:\Users\User\.openclaw\workspace-syseng\memory\escalations\YYYY-MM-DD-<brief>.md
 ```
 
-Check for existing escalations on this issue:
+Use the format from `ESCALATION.md`:
 ```
-C:\Users\User\.openclaw\workspace-syseng\memory\escalations\
+## Escalation to Sonny — [DATE] [TIME]
+Issue: [one-line summary]
+Severity: Critical / High / Medium / Low
+Symptom: [what was observed]
+Diagnosis so far: [what you checked and found]
+Playbook entry: [reference e.g. GW-001, or "None — novel issue"]
+Actions taken: [what you tried]
+Result: [what happened]
+System state: [relevant service statuses]
+Recommendation: [your opinion, if any]
 ```
 
-**If a playbook entry exists and Rex hasn't attempted it yet:**
-The issue belongs at T1. Hand it to Rex with the playbook reference.
+### Step 4: Log Everything
 
-**If Rex already tried the playbook fix and it failed:**
-This is a T2 issue. Proceed to Step 3.
+Every incident goes in your daily log at:
+```
+C:\Users\User\.openclaw\workspace-syseng\memory\YYYY-MM-DD.md
+```
 
-**If no playbook entry exists (novel issue):**
-Rex gets first crack at basic diagnosis. If he can't resolve it, it escalates to T2.
+---
 
-### Step 3: T2 Resolution (Sonny)
+## Sonny: T2 Resolution
 
-When an issue reaches Tier 2, follow this protocol:
+When an issue reaches you (from Rex's escalation or Paris's direct report):
 
-1. **Read the escalation report** (if one exists) from Rex's escalation directory
-2. **Read Rex's diagnostic notes** — what he checked, what he found, what he tried
-3. **Read the current system state:**
-   - OpenClaw config: `C:\Users\User\.openclaw\openclaw.json`
-   - Rex's environment ref: `C:\Users\User\.openclaw\workspace-syseng\ENVIRONMENT.md`
-   - Health check log: `C:\Users\User\.openclaw\scripts\health-check.log`
-4. **Diagnose the root cause**
-5. **Implement the fix** or provide Rex with step-by-step instructions
-6. **Update Rex's PLAYBOOK.md** with the new fix pattern so T1 can handle it next time
-7. **If automatable**, create or update a T0 script in `C:\Users\User\.openclaw\scripts\` so it never escalates again
+### Step 1: Gather Context
 
-### Step 4: Cascade Down
+Read these in order:
+1. **Escalation report** (if exists): `C:\Users\User\.openclaw\workspace-syseng\memory\escalations\`
+2. **Rex's daily log**: `C:\Users\User\.openclaw\workspace-syseng\memory\YYYY-MM-DD.md`
+3. **T0 health log**: `C:\Users\User\.openclaw\scripts\health-check.log`
+4. **Alert flag**: `C:\Users\User\.openclaw\scripts\health-alert.flag`
+5. **OpenClaw config**: `C:\Users\User\.openclaw\openclaw.json`
+6. **Rex's playbook**: `C:\Users\User\.openclaw\workspace-syseng\PLAYBOOK.md`
+7. **Rex's environment**: `C:\Users\User\.openclaw\workspace-syseng\ENVIRONMENT.md`
 
-After fixing a T2 issue, always ask:
-- **Can this become a T1 playbook entry?** → Update `PLAYBOOK.md`
-- **Can this become a T0 automated fix?** → Write or update a script
-- **Does Rex need new instructions?** → Update his workspace docs
+### Step 2: Diagnose and Fix
 
-The goal is to push knowledge DOWN the tiers so issues self-resolve at the lowest possible level.
+- Identify root cause
+- Implement the fix or write step-by-step instructions for Rex
+
+### Step 3: Cascade Down
+
+After every T2 fix, push knowledge down the tiers:
+
+- **Update PLAYBOOK.md** with the new fix pattern so Rex handles it next time
+- **If automatable, write or update a T0 script** in `C:\Users\User\.openclaw\scripts\`
+  so it never escalates again
+- **If Rex needs new context**, update his workspace docs
+- **If T0 has a blind spot** (like Browser recovery), either write the recovery script
+  or document why it can't be automated
+
+The goal: every T2 fix eventually becomes T1 or T0.
+
+---
 
 ## Escalation to Paris
 
-Only escalate to Paris (via Telegram) when:
+Only escalate to Paris (via Telegram DM) when:
 - **Physical action needed** — QR scan, phone unlock, hardware
 - **Critical service down** AND T0 + T1 + T2 can't fix it
 - **Security incident** — unauthorized access, data exposure
 - **Spending decision** — anything that costs money
 
-Format for Paris — keep it short, he's time-poor:
+Format — keep it short, he's time-poor:
 ```
 🔧 [One line — what's wrong and what's needed]
 Action needed: [Specific ask]
 Urgency: [Now / Today / When convenient]
 ```
 
-## Key Paths Reference
+---
+
+## Key Paths
 
 | Resource | Path |
 |----------|------|
@@ -109,13 +212,17 @@ Urgency: [Now / Today / When convenient]
 | Rex's playbook | `C:\Users\User\.openclaw\workspace-syseng\PLAYBOOK.md` |
 | Rex's escalation template | `C:\Users\User\.openclaw\workspace-syseng\ESCALATION.md` |
 | Rex's environment | `C:\Users\User\.openclaw\workspace-syseng\ENVIRONMENT.md` |
+| Rex's daily logs | `C:\Users\User\.openclaw\workspace-syseng\memory\YYYY-MM-DD.md` |
 | Escalation reports | `C:\Users\User\.openclaw\workspace-syseng\memory\escalations\` |
 | T0 scripts | `C:\Users\User\.openclaw\scripts\` |
 | Health check log | `C:\Users\User\.openclaw\scripts\health-check.log` |
+| Health alert flag | `C:\Users\User\.openclaw\scripts\health-alert.flag` |
 
 ## Anti-Patterns
 
 - **Don't skip tiers.** Even if you know the fix, check whether T0/T1 should have caught it.
-- **Don't fix without updating the playbook.** Every T2 fix that doesn't cascade down is a missed opportunity.
+- **Don't fix without updating the playbook.** Every T2 fix that doesn't cascade down is wasted.
 - **Don't leave Rex in the dark.** If you fix something in his domain, update his docs.
 - **Don't escalate to Paris for things Rex or Sonny can handle.** His time is the scarcest resource.
+- **Don't ignore the alert flag.** If `health-alert.flag` exists, something is unresolved.
+- **Don't let T0 scream into the void.** If the health log shows the same failure for hours with no T1 response, that's a process failure — fix the gap, not just the symptom.
