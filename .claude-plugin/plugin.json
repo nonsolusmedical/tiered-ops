@@ -1,0 +1,8 @@
+{
+  "name": "tiered-ops",
+  "description": "Tiered operations problem-solving protocol for OpenClaw — routes issues through T0 (scripts), T1 (Rex/syseng), and T2 (Sonny/architect)",
+  "author": {
+    "name": "Dr. Paris",
+    "email": "doctor@nonsolusmedical.com"
+  }
+}
